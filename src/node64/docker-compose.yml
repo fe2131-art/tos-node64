@@ -1,0 +1,101 @@
+# ============================================================
+# node64 1.7.30 for TOS 7 (#1057)
+# - Upstream: https://github.com/ipv64net/node64
+#   (Apache-2.0, see upstream-LICENSE.txt; GitHub API agrees).
+#   Image definition is the upstream repo itself (same Dockerfile).
+# - Image: x64gmbh/node64:1.7.30 on Docker Hub (author-official
+#   mirror; README says "Dasselbe Image gibt es mit denselben
+#   Tags auch auf Docker Hub als x64gmbh/node64").
+#   Measured via the Hub + registry APIs on 2026-12-21: amd64
+#   23,437,462 B
+#   sha256:f4c79e44d7580f269ef28dec44ce7d0943f09fb5325e5e20cef82116ec508f26,
+#   arm64 21,708,151 B
+#   sha256:1fd0e93699c73b6c1388206e0ea426e6eff6ef3a890dbc50d3957b45d02f4532;
+#   manifest index sha256:8adb5946e50a6af2a60b4245bc210fea517a5ed07f75df9145612364c1950dd0.
+#   Tags 1.7, 1.7.30 and latest share that digest; 1.7.30 is
+#   the fully pinned patch tag (1.7 is a rolling minor tag),
+#   image OCI label version 1.7.30, GitHub release v1.7.30
+#   2026-12-17. The version tag 1.7.30 is pinned; latest and
+#   the rolling 1.7 tag are prohibited.
+# - License: Apache-2.0 (LICENSE file, 11,358 B,
+#   sha256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30).
+# - Single container, one published port: Web UI on 8080 inside,
+#   19672 on the NAS (the x-app-meta web port). The UI speaks
+#   both plain HTTP and TLS (self-signed cert, generated on
+#   first start under /data/tls) on the same port; plain page
+#   requests redirect to HTTPS by default (/api/ and loopback
+#   are exempt, so the healthcheck stays plain HTTP).
+# - Data: /data only (node64.db, secret.key, tls/, backups/,
+#   module DBs dns64/dns64.db, cdn64/cdn64.db, monitor64.db,
+#   web-ports). Logs go to stdout only (slog); no log files.
+#   No other write locations exist in the upstream code.
+# - Non-root: the image itself runs as USER 65532:65532, the
+#   entrypoint is the bare binary ["/node64"], and there is no
+#   shell (FROM scratch), so NO wrapper is possible and none is
+#   needed: user 65532:65532 runs the stock flow unchanged.
+#   This package does NOT use user 0:0. The upstream binary
+#   hands /data over to 65532 and drops root itself when
+#   started as root (internal/privdrop), but that path needs a
+#   formal V1 exemption application, so it is kept as the
+#   documented fallback only if the review lab hits D18
+#   (root-owned appdata makes uid 65532 fail to start with a
+#   clear "data dir /data is not writable" error; there is no
+#   live-dir fallback because the image has no shell).
+#   See research/terramaster-apps-1057.md section 4.
+# - Secrets (F10): no literal secret is baked into this file.
+#   NODE64_ADMIN_USER / NODE64_ADMIN_PASSWORD are deliberately
+#   NOT set (they would bake a fixed password); the admin
+#   account is created by the user in the first-run /setup
+#   wizard (password 10+ chars). TOTP with 8 recovery codes is
+#   optional after login. `node64 reset-password` can issue a
+#   fresh random password later.
+# - External connections (C8, see research section 6): no
+#   telemetry. Version check is opt-in and off by default; with
+#   no ipv64.net account linked the node sends nothing to
+#   ipv64.net. Healthchecks connect only to targets the user
+#   configures; notifications fire only when the user
+#   configures them. DNS64 and the reverse proxy (PROXY64) are
+#   off by default and their ports (53/443/853/8443) are NOT
+#   published. Docker-label features are NOT available in this
+#   package: they need /var/run/docker.sock and this package
+#   deliberately does not mount it (F11).
+# - Healthcheck: the image ships one (CMD /node64 healthcheck,
+#   probing GET /api/health, auth-free, DB-aware 503 on
+#   degraded); the compose reuses the same command.
+# - /tmp is intentionally NOT bind-mounted: the image's own /tmp
+#   stays as-is. Upstream recommends read_only: true + tmpfs
+#   /tmp, but that is left out until TOS installer support is
+#   confirmed (see research section 3).
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: x64gmbh/node64:1.7.30
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "65532:65532"
+    environment:
+      - TZ=UTC
+      - NODE64_LOG_LEVEL=info
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    ports:
+      - "19672:8080"
+    # Healthcheck: the image's own probe (CMD /node64
+    # healthcheck). It GETs http://127.0.0.1:8080/api/health
+    # (auth-free, DB-aware) and exits 0 on HTTP 200. This is
+    # a real probe of the running app, not a --version probe.
+    # Same values as the image HEALTHCHECK (interval 30s,
+    # timeout 5s, start_period 15s, retries 3).
+    healthcheck:
+      test: ["CMD", "/node64", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+x-app-meta:
+  web:
+    port: 19672
+    protocol: http
